@@ -1,0 +1,138 @@
+diff --git a/ApfsLib/ApfsContainer.cpp b/ApfsLib/ApfsContainer.cpp
+index 61103d5..e211b33 100644
+--- a/ApfsLib/ApfsContainer.cpp
++++ b/ApfsLib/ApfsContainer.cpp
+@@ -186,8 +186,8 @@ bool ApfsContainer::Init(xid_t req_xid)
+ 	{
+ 		if (!m_keymgr.Init(m_nx.nx_keylocker.pr_start_addr, m_nx.nx_keylocker.pr_block_count, m_nx.nx_uuid))
+ 		{
+-			std::cerr << "Initialization of KeyManager failed." << std::endl;
+-			return false;
++			// Unencrypted volumes in this container have independent filesystem trees.
++			std::cerr << "Container keybag unavailable for encrypted volumes." << std::endl;
+ 		}
+ 	}
+ 
+@@ -310,6 +310,15 @@ bool ApfsContainer::ReadAndVerifyHeaderBlock(uint8_t * data, paddr_t paddr) cons
+ 	return true;
+ }
+ 
++bool ApfsContainer::CheckVolumeKeybag(uint64_t fs_flags) const
++{
++	if ((fs_flags & 3) == APFS_FS_UNENCRYPTED || m_keymgr.IsValid())
++		return true;
++
++	std::cerr << "Selected volume requires a readable container keybag." << std::endl;
++	return false;
++}
++
+ bool ApfsContainer::GetVolumeKey(uint8_t *key, const apfs_uuid_t & vol_uuid, const char *password)
+ {
+ 	if (!m_keymgr.IsValid())
+diff --git a/ApfsLib/ApfsContainer.h b/ApfsLib/ApfsContainer.h
+index 49f12b8..6e906db 100644
+--- a/ApfsLib/ApfsContainer.h
++++ b/ApfsLib/ApfsContainer.h
+@@ -51,6 +51,7 @@ public:
+ 	uint64_t GetBlockCount() const { return m_nx.nx_block_count; }
+ 	uint64_t GetFreeBlocks() const { return m_sm->sm_dev[SD_MAIN].sm_free_count + m_sm->sm_dev[SD_TIER2].sm_free_count; }
+ 
++	bool CheckVolumeKeybag(uint64_t fs_flags) const;
+ 	bool GetVolumeKey(uint8_t *key, const apfs_uuid_t &vol_uuid, const char *password = nullptr);
+ 	bool GetPasswordHint(std::string &hint, const apfs_uuid_t &vol_uuid);
+ 	bool IsUnencrypted() const { return m_keymgr.IsUnencrypted(); }
+diff --git a/ApfsLib/ApfsVolume.cpp b/ApfsLib/ApfsVolume.cpp
+index 6c6ffa5..1598089 100644
+--- a/ApfsLib/ApfsVolume.cpp
++++ b/ApfsLib/ApfsVolume.cpp
+@@ -63,6 +63,9 @@ bool ApfsVolume::Init(paddr_t apsb_paddr)
+ 	if (m_sb.apfs_magic != APFS_MAGIC)
+ 		return false;
+ 
++	if (!m_container.CheckVolumeKeybag(m_sb.apfs_fs_flags))
++		return false;
++
+ 	if (!m_omap.Init(m_sb.apfs_omap_oid, m_sb.apfs_o.o_xid)) {
+ 		std::cerr << "WARNING: Volume omap tree init failed." << std::endl;
+ 		return false;
+@@ -170,6 +173,9 @@ bool ApfsVolume::MountSnapshot(paddr_t apsb_paddr, xid_t snap_xid)
+ 	if (m_sb.apfs_magic != APFS_MAGIC)
+ 		return false;
+ 
++	if (!m_container.CheckVolumeKeybag(m_sb.apfs_fs_flags))
++		return false;
++
+ 	if ((m_sb.apfs_fs_flags & 3) != APFS_FS_UNENCRYPTED)
+ 	{
+ 		uint8_t vek[0x20];
+diff --git a/ApfsLib/KeyMgmt.cpp b/ApfsLib/KeyMgmt.cpp
+index b2af762..153c58b 100644
+--- a/ApfsLib/KeyMgmt.cpp
++++ b/ApfsLib/KeyMgmt.cpp
+@@ -610,7 +610,6 @@ void KeyManager::dump(std::ostream &st)
+ bool KeyManager::LoadKeybag(Keybag& bag, uint32_t type, uint64_t block, uint64_t blockcnt, const apfs_uuid_t& uuid)
+ {
+ 	std::vector<uint8_t> data;
+-	size_t k;
+ 	const size_t blocksize = m_container.GetBlocksize();
+ 
+ 	if (g_debug & Dbg_Crypto)
+@@ -619,16 +618,22 @@ bool KeyManager::LoadKeybag(Keybag& bag, uint32_t type, uint64_t block, uint64_t
+ 	data.resize(blockcnt * blocksize);
+ 	const media_keybag_t *mk = reinterpret_cast<const media_keybag_t *>(data.data());
+ 
+-	m_container.ReadBlocks(data.data(), block, blockcnt);
+-	if (mk->mk_obj.o_type == type)
+-		m_is_unencrypted = true;
+-	else
++	if (!m_container.ReadBlocks(data.data(), block, blockcnt))
++	{
++		if (g_debug & Dbg_Info)
++			std::cerr << "Unable to read the keybag extent." << std::endl;
++		return false;
++	}
++
++	const bool plaintext = mk->mk_obj.o_type == type;
++	if (!plaintext)
+ 		DecryptBlocks(data.data(), block, blockcnt, uuid);
+ 
+-	for (k = 0; k < blockcnt; k++)
++	if (!VerifyBlock(data.data(), data.size()))
+ 	{
+-		if (!VerifyBlock(data.data(), blockcnt * blocksize))
+-			return false;
++		if (g_debug & Dbg_Info)
++			std::cerr << "Keybag checksum verification failed." << std::endl;
++		return false;
+ 	}
+ 
+ 	if (g_debug & Dbg_Crypto)
+@@ -645,8 +650,15 @@ bool KeyManager::LoadKeybag(Keybag& bag, uint32_t type, uint64_t block, uint64_t
+ 		return false;
+ 	}
+ 
+-	bag.Init(mk, data.size()); // TODO: This only works with one block ...
++	if (!bag.Init(mk, data.size()))
++	{
++		if (g_debug & Dbg_Info)
++			std::cerr << "Unsupported keybag format." << std::endl;
++		return false;
++	}
+ 
++	if (plaintext)
++		m_is_unencrypted = true;
+ 	return true;
+ }
+ 
+diff --git a/ApfsLib/PList.h b/ApfsLib/PList.h
+index 645df2d..f64f057 100644
+--- a/ApfsLib/PList.h
++++ b/ApfsLib/PList.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <cstdint>
++#include <string>
+ #include <vector>
+ #include <map>
+ #include <memory>

@@ -1,0 +1,194 @@
+diff --git a/src/t2_boot_keybags.py b/src/t2_boot_keybags.py
+new file mode 100755
+index 0000000..c4d2e88
+--- /dev/null
++++ b/src/t2_boot_keybags.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/python3
++"""Interactive two-bag password unlock for the native Arch boot experiment."""
++import argparse
++import re
++import subprocess
++import tempfile
++from pathlib import Path
++
++from t2_aks_state import decode
++from t2_user_readiness import (CATACOMB_CORRUPTED, DEVICE_LOCKED, KNOWN_LOCK_STATE_BITS,
++                               PASSCODE_LOCKOUT)
++
++MAX_PROMPTS = 5
++
++
++def may_prompt(state):
++    return (state.backoff == 0 and state.recovery_countdown == 0
++            and state.failed_attempts < state.maximum_unlock_attempts
++            and not state.lock_state & (PASSCODE_LOCKOUT | CATACOMB_CORRUPTED | ~KNOWN_LOCK_STATE_BITS))
++
++
++def ask(tool, normal, special, number):
++    message = f"macOS password for Touch ID keybags (attempt {number} of {MAX_PROMPTS}):"
++    with subprocess.Popen(["systemd-ask-password", "--no-tty", "--timeout=90", message],
++                          stdout=subprocess.PIPE) as prompt:
++        result = subprocess.run([tool, "unlock-keybags-stdin", "1", str(normal), str(special)],
++                                stdin=prompt.stdout, stdout=subprocess.PIPE, timeout=110)
++        prompt.stdout.close()
++        if prompt.wait() != 0:
++            raise RuntimeError("Password prompt cancelled or expired.")
++    return result
++
++
++def unlock(normal, special, read_state, request):
++    for number in range(1, MAX_PROMPTS + 1):
++        before = read_state(normal)
++        alias = read_state(special)
++        if (before.handle != normal or alias.handle != special or before.user_uuid != alias.user_uuid
++                or not all(map(may_prompt, (before, alias)))):
++            raise RuntimeError("Keybag identity or SEP retry policy prevents a password prompt.")
++        result = request(number)
++        if result.returncode == 0:
++            for handle in (normal, special):
++                after = read_state(handle)
++                if (after.handle != handle or after.user_uuid != before.user_uuid
++                        or after.lock_state & DEVICE_LOCKED):
++                    raise RuntimeError("SEP unlock reply received; unlocked state unconfirmed.")
++            return
++        # One complete nonzero result identifies refusal of the first leg.
++        # A partial two-bag success, cancellation or missing reply is terminal.
++        if result.returncode != 1 or not re.fullmatch(
++                rb"status=0x[1-9a-f][0-9a-f]* response_length=[1-9][0-9]*\n", result.stdout):
++            raise RuntimeError("Keybag exchange incomplete or ambiguous.")
++        after = read_state(normal)
++        if (after.handle != normal or after.user_uuid != before.user_uuid
++                or after.failed_attempts != before.failed_attempts + 1 or not may_prompt(after)):
++            raise RuntimeError("SEP did not confirm a retryable failed password.")
++    raise RuntimeError("Five password prompts exhausted for this boot attempt.")
++
++
++def main():
++    p = argparse.ArgumentParser(description=__doc__)
++    p.add_argument("tool", type=Path)
++    p.add_argument("normal", type=int)
++    p.add_argument("special", type=int)
++    args = p.parse_args()
++    with tempfile.TemporaryDirectory(dir="/run") as runtime:
++        out = Path(runtime) / "state"
++        def state(handle):
++            try:
++                subprocess.run([args.tool, "get-device-state-v1", "1", str(handle), "0", out],
++                               check=True, stdout=subprocess.DEVNULL, timeout=15)
++                return decode(out.read_bytes())
++            finally:
++                out.unlink(missing_ok=True)
++        unlock(args.normal, args.special, state, lambda n: ask(args.tool, args.normal, args.special, n))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/src/t2_sep_transport.c b/src/t2_sep_transport.c
+index 09c09e9..05e2268 100644
+--- a/src/t2_sep_transport.c
++++ b/src/t2_sep_transport.c
+@@ -89,6 +89,8 @@ struct t2_sep_transport {
+ 	struct miscdevice aks_miscdev;
+ 	struct miscdevice acm_miscdev;
+ 	struct mutex exchange_lock;
++	/* Shared by every client while the registered transport is pinned. */
++	unsigned int failed_keybag_unlocks;
+ 	atomic_t acm_opened;
+ 	u8 next_transaction;
+ 	u64 acm_generation;
+@@ -484,6 +486,7 @@ static long t2_aks_ioctl(struct file *file, unsigned int command,
+ 	void *request = NULL;
+ 	u8 *response;
+ 	size_t response_length;
++	bool unlocking;
+ 	int ret;
+ 
+ 	if (command != T2_AKS_IOC_EXCHANGE)
+@@ -509,9 +512,23 @@ static long t2_aks_ioctl(struct file *file, unsigned int command,
+ 	ret = mutex_lock_interruptible(&sep->exchange_lock);
+ 	if (ret)
+ 		goto out_free;
++	/* change_lock_state carries the lock-state word at offset 16. */
++	unlocking = exchange.operation == 0x04 && exchange.request_length >= 20 &&
++		    !get_unaligned_le32((u8 *)request + 16);
++	if (unlocking && sep->failed_keybag_unlocks >= 5) {
++		ret = -EACCES;
++		goto out_unlock;
++	}
+ 	ret = t2_aks_exchange_locked(sep, exchange.operation, request,
+ 				     exchange.request_length, &response,
+ 				     &response_length, &exchange.sep_status);
++	if (unlocking) {
++		/* Ambiguous completion must never invite another password. */
++		if (ret || response_length < sizeof(u32))
++			sep->failed_keybag_unlocks = 5;
++		else if (get_unaligned_le32(response))
++			sep->failed_keybag_unlocks++;
++	}
+ 	if (ret) {
+ 		if (exchange.sep_status &&
+ 		    copy_to_user(user_argument, &exchange, sizeof(exchange)))
+diff --git a/tests/test_boot_keybags.py b/tests/test_boot_keybags.py
+new file mode 100644
+index 0000000..0d763f2
+--- /dev/null
++++ b/tests/test_boot_keybags.py
+@@ -0,0 +1,57 @@
++from dataclasses import replace
++from pathlib import Path
++from subprocess import CompletedProcess
++import sys
++import unittest
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
++from t2_aks_state import KeybagState
++from t2_boot_keybags import unlock
++
++
++class BootUnlockTests(unittest.TestCase):
++    def simulate(self, replies, *, initial=None, advance=True):
++        state = KeybagState(12, 11, 0, 0, 0, 1, 0, 0, 0, "owner")
++        if initial:
++            state = replace(state, **initial)
++        self.calls = []
++        def read(handle):
++            return replace(state, handle=handle)
++        def prompt(number):
++            nonlocal state
++            self.calls.append(number)
++            code, output = replies[number - 1]
++            state = replace(state, failed_attempts=state.failed_attempts + int(advance),
++                            lock_state=1 if code else 0)
++            return CompletedProcess([], code, output)
++        unlock(12, -501, read, prompt)
++
++    rejected = (1, b"status=0xff response_length=4\n")
++    accepted = (0, b"status=0 response_length=4\n" * 2)
++
++    def test_valid_fifth_submission(self):
++        self.simulate([self.rejected] * 4 + [self.accepted])
++        self.assertEqual(self.calls, [1, 2, 3, 4, 5])
++
++    def test_maximum(self):
++        with self.assertRaisesRegex(RuntimeError, "Five"):
++            self.simulate([self.rejected] * 5)
++        self.assertEqual(len(self.calls), 5)
++
++    def test_no_retry_after_uncertain_or_partial_reply(self):
++        for output in (b"", b"status=0 response_length=4\n" + self.rejected[1]):
++            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
++                self.simulate([(1, output)])
++            self.assertEqual(self.calls, [1])
++
++    def test_no_retry_without_confirmed_failure(self):
++        with self.assertRaisesRegex(RuntimeError, "retryable"):
++            self.simulate([self.rejected], advance=False)
++        self.assertEqual(self.calls, [1])
++
++    def test_hardware_policy_precedes_prompt(self):
++        for fields in (dict(backoff=1), dict(recovery_countdown=1),
++                       dict(failed_attempts=11), dict(lock_state=2)):
++            with self.assertRaisesRegex(RuntimeError, "policy"):
++                self.simulate([], initial=fields)
++            self.assertEqual(self.calls, [])

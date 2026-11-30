@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Built-in passkey test</title>
+<style>
+html{font:18px/1.5 system-ui,sans-serif;background:#13251f;color:#f5f3e9;color-scheme:dark}
+main{max-width:40rem;margin:10vh auto;padding:1.5rem}h1{font-size:2rem}
+button{font:inherit;padding:.55rem 1rem;margin:0 .4rem .5rem 0;border:1px solid #9aa99f;border-radius:.4rem}
+output{display:block;margin-top:1rem}button:focus-visible{outline:3px solid #ffc59b}
+</style>
+<main>
+<h1>Built-in passkey test</h1>
+<p>Register creates a discoverable test credential for localhost. Sign checks a fresh challenge using the same credential. Keep this tab open between steps.</p>
+<button id="register" disabled>Register test passkey</button>
+<button id="sign" disabled>Sign challenge</button>
+<output id="status" role="status">Checking the platform authenticator…</output>
+</main>
+<script>
+"use strict";
+const statusText = document.querySelector("#status");
+const register = document.querySelector("#register");
+const sign = document.querySelector("#sign");
+const rng = () => crypto.getRandomValues(new Uint8Array(32));
+const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
+const eq = (a,b) => a.length === b.length && a.every((v,i) => v === b[i]);
+const hash = async value => new Uint8Array(await crypto.subtle.digest("SHA-256", value));
+const requireTest = (check, message) => { if (!check) throw Error(message); };
+let saved;
+
+function checkClient(bytes, kind, challenge) {
+  const c = JSON.parse(new TextDecoder().decode(bytes));
+  requireTest(c.origin === location.origin && c.type === kind && c.challenge === b64(challenge), "Client data mismatch");
+}
+
+async function checkAuth(bytes) {
+  requireTest(bytes.length >= 37 && eq(bytes.slice(0,32), await hash(new TextEncoder().encode("localhost"))), "RP ID mismatch");
+  requireTest((bytes[32] & 5) === 5, "User presence and verification required");
+  const backupEligible = Boolean(bytes[32] & 8);
+  const backedUp = Boolean(bytes[32] & 16);
+  requireTest(!backedUp || backupEligible, "Inconsistent credential backup flags");
+  const counter = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(33);
+  return {counter, backupEligible, backedUp};
+}
+
+// WebAuthn returns DER ECDSA. Web Crypto verifies two 32-byte P-256 integers.
+function signatureBytes(der) {
+  const result = new Uint8Array(64);
+  requireTest(der[0] === 48 && der[1] === der.length-2, "Invalid P-256 signature");
+  let pos=2;
+  for (let part=0;part<2;part++) {
+    requireTest(der[pos++] === 2, "Expected a DER integer");
+    const len=der[pos++];
+    requireTest(len>=1 && len<=33 && pos+len<=der.length, "Invalid DER integer length");
+    let n=der.slice(pos,pos+len); pos+=len;
+    requireTest(!(n[0]&128), "Negative DER integer");
+    if (n.length>1 && n[0]===0) {
+      requireTest(n[1]&128, "Unexpected DER padding"); n=n.slice(1);
+    }
+    requireTest(n.length <= 32, "Oversized P-256 integer");
+    result.set(n,32*(part+1)-n.length);
+  }
+  requireTest(pos === der.length, "Trailing signature data");
+  return result;
+}
+register.onclick = async () => {
+  register.disabled=true;
+  try {
+    const challenge=rng(), user=rng();
+    const cred=await navigator.credentials.create({publicKey:{
+      challenge,rp:{id:"localhost",name:"T2 local test"},
+      user:{id:user,name:"t2-test-"+b64(user).slice(0,8),displayName:"T2 disposable passkey"},
+      pubKeyCredParams:[{type:"public-key",alg:-7}],timeout:60000,attestation:"none",extensions:{credProps:true,prf:{}},
+      authenticatorSelection:{authenticatorAttachment:"platform",residentKey:"required",requireResidentKey:true,userVerification:"required"}
+    }});
+    checkClient(cred.response.clientDataJSON,"webauthn.create",challenge);
+    const extensions = cred.getClientExtensionResults();
+    const properties = extensions.credProps;
+    requireTest(!properties || properties.rk !== false, "Discoverable credential required");
+    const registration=await checkAuth(new Uint8Array(cred.response.getAuthenticatorData()));
+    requireTest(cred.response.getPublicKeyAlgorithm()===-7, "ES256 required");
+    const key=await crypto.subtle.importKey("spki",cred.response.getPublicKey(),{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+    const prfInputs=extensions.prf?.enabled ? {first:rng(),second:rng()} : null;
+    saved={id:cred.id,rawId:cred.rawId,user,key,registration,prfInputs};
+    sign.disabled=false; statusText.textContent="Registered. Sign a challenge and choose the T2 disposable passkey.";
+  } catch(e) {statusText.textContent=e.message;register.disabled=false;}
+};
+sign.onclick = async () => {
+  sign.disabled=true;
+  try {
+    const challenge=rng();
+    const cred=await navigator.credentials.get({publicKey:{
+      rpId:"localhost",challenge,userVerification:"required",timeout:60000,
+      extensions:saved.prfInputs ? {prf:{eval:saved.prfInputs}} : {},
+      allowCredentials:[{type:"public-key",id:saved.rawId,transports:["internal"]}]
+    }});
+    requireTest(cred.authenticatorAttachment !== "cross-platform", "Platform authenticator required");
+    requireTest(cred.id===saved.id && (!cred.response.userHandle || eq(new Uint8Array(cred.response.userHandle),saved.user)),"Choose the credential just registered");
+    checkClient(cred.response.clientDataJSON,"webauthn.get",challenge);
+    const auth=new Uint8Array(cred.response.authenticatorData), info=await checkAuth(auth);
+    const previous = saved.registration.counter;
+    requireTest((previous === 0 && info.counter === 0) || info.counter > previous, "Signature counter did not advance");
+    requireTest(info.backupEligible === saved.registration.backupEligible, "Backup eligibility changed");
+    const signed=new Uint8Array(auth.length+32); signed.set(auth); signed.set(await hash(cred.response.clientDataJSON),auth.length);
+    const raw=signatureBytes(new Uint8Array(cred.response.signature)), alg={name:"ECDSA",hash:"SHA-256"};
+    requireTest(await crypto.subtle.verify(alg,saved.key,raw,signed),"Assertion signature failed");
+    signed[signed.length-1]^=1;
+    requireTest(!(await crypto.subtle.verify(alg,saved.key,raw,signed)),"Altered assertion accepted");
+    saved.registration=info;
+    const backup = info.backupEligible ? (info.backedUp ? "backed up" : "eligible for backup") : "single-device";
+    let prfStatus="PRF support was not reported for this credential.";
+    if (saved.prfInputs) {
+      const values=cred.getClientExtensionResults().prf?.results;
+      prfStatus="PRF was advertised but the assertion did not return both results.";
+      if (values?.first && values.second) {
+        const first=new Uint8Array(values.first), second=new Uint8Array(values.second);
+        requireTest(first.length===32 && second.length===32 && !eq(first,second),"Invalid PRF results for distinct inputs");
+        const hashes=[await hash(first),await hash(second)];
+        if (saved.prfHashes) {
+          requireTest(hashes.every((h,i)=>eq(h,saved.prfHashes[i])),"Repeated PRF inputs produced different results");
+          prfStatus="PRF repeatability verified for both inputs.";
+        } else {
+          saved.prfHashes=hashes;
+          prfStatus="Two PRF inputs produced distinct results. Sign again to check repeatability.";
+        }
+      }
+    }
+    statusText.textContent="PASS. ES256 signature verified and altered assertion rejected. User presence and verification flags were set. Reported credential state: " + backup + ". " + prfStatus;
+  } catch(e) {statusText.textContent=e.message;}
+  finally {sign.disabled=false;}
+};
+(async () => {
+  if (location.hostname!=="localhost" || !window.PublicKeyCredential ||
+      !(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) {
+    statusText.textContent="No user-verifying platform authenticator available here.";return;
+  }
+  if (!window.AuthenticatorAttestationResponse ||
+      typeof AuthenticatorAttestationResponse.prototype.getPublicKey !== "function" ||
+      typeof AuthenticatorAttestationResponse.prototype.getPublicKeyAlgorithm !== "function" ||
+      typeof AuthenticatorAttestationResponse.prototype.getAuthenticatorData !== "function") {
+    statusText.textContent="This browser lacks the public-key and attestation-data APIs needed for this check.";return;
+  }
+  register.disabled=false; statusText.textContent="Ready to register with the platform authenticator.";
+})().catch(e=>{statusText.textContent=e.message;});
+</script>
+</html>

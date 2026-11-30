@@ -1,0 +1,104 @@
+{
+  "catalina_build": "19H15",
+  "apple_apfs_efi_version": "1412.141.1",
+  "apple_apfs_efi_sha256": "1bdfc3793532090eac26b341b7f010a09cfb983205f618960bcd639d3e5df79d",
+  "synthetic_files_read_by_apple_efi": {
+    "seed\\Catalina.txt": "cea291d320c0b1e22490b6738bb14a663888a038fd8c163dbd454e0cb6b1f328",
+    "linux-result\\Reply.txt": "e903330a58f900b5d371ca92acdf15b4e036f4e7f9aa1ed2250d1f194531dba7",
+    "linux-result\\extent": "ea9596dd96f1d2c3f6e51dd0a7a8996c6cd7d94b75fd8f96cfb7c3da90adcaee"
+  },
+  "linux_apfsck_exit": 0,
+  "reused_fixture_negative_control_guest_exit": 1,
+  "native_recovery_fsck_observed": false,
+  "apfs_fuse_binary_sha256": "13c00d471c3536cc53ad0c79925dff4a22e5e8ed6eae839347c62e1e59b3c194",
+  "apfs_fuse_mount_checks": [
+    {
+      "role": "Preboot",
+      "volume_index": 1,
+      "mounted": true,
+      "read_only": true,
+      "preboot_version": "10.15.7",
+      "exit": 0,
+      "messages": [
+        "Keybag checksum verification failed.",
+        "Container keybag unavailable for encrypted volumes."
+      ],
+      "password_prompt": false
+    },
+    {
+      "role": "Data",
+      "volume_index": 0,
+      "mounted": false,
+      "exit": 1,
+      "messages": [
+        "Keybag checksum verification failed.",
+        "Container keybag unavailable for encrypted volumes.",
+        "Selected volume requires a readable container keybag."
+      ],
+      "password_prompt": false
+    }
+  ],
+  "apfs_fuse_software_encrypted_control": {
+    "source": "https://github.com/fox-it/dissect.apfs/blob/a5626763922a16182a670e4906cfb8b88cf4baa6/tests/_data/encrypted.bin.gz",
+    "compressed_sha256": "9780647470fd4a818c0c7ae86f70f2b7d39c48a5ccf2f89f0f2bd47d35915f1d",
+    "cases": [
+      {
+        "credential_case": "incorrect",
+        "prompt_seen": true,
+        "mounted": false,
+        "exit": 1
+      },
+      {
+        "credential_case": "published",
+        "prompt_seen": true,
+        "mounted": true,
+        "read_only": true,
+        "file_sha256": "59277d20be495ed2436c1198cb3ffb91af45d645d5cbac80b136ad3b32bfd5cb",
+        "exit": 0
+      }
+    ]
+  },
+  "cold_boot_provenance": "operator report",
+  "both_account_keybags_unlocked": true,
+  "fingerprint_match_reported_to_fprintd": true,
+  "arch_fingerprint_login": "operator report with matching bridge and desktop session events",
+  "encrypted_data_catalog_after_login": "unavailable",
+  "local_linux_cold_filevault_unlock_observed": false,
+  "gnome_login_collection_control": {
+    "gnome_keyring_package": "1:51.1-1",
+    "gdm_package": "51.2-1",
+    "disposable_daemon_startup": [
+      "Create disposable Login collection \u2014 unlocked",
+      "Start with incorrect secret \u2014 locked",
+      "Start with enrolled secret \u2014 unlocked"
+    ],
+    "gdm_keyring_unlock_at_sign_in": "failure reported",
+    "touch_gated_linux_keyring_unlock_demonstrated": false
+  },
+  "kait2en_port_checks": {
+    "upstream_revision": "fd6338bd7c12eb5fdebe9b08bcaa035cca6f586d",
+    "touchid_baseline": {
+      "pass": 1,
+      "fail": 0,
+      "ignored": 0
+    },
+    "touchid_patched": {
+      "pass": 4,
+      "fail": 0,
+      "ignored": 0
+    },
+    "touchbar_baseline": {
+      "pass": 22,
+      "fail": 1,
+      "ignored": 1
+    },
+    "touchbar_patched": {
+      "pass": 23,
+      "fail": 0,
+      "ignored": 1
+    },
+    "baseline_failure": "renderer::tests::touch_id_draws_only_near_the_sensor_and_label",
+    "arch_package_sources_checked": 5,
+    "arch_package_source_revision": "06795bcdc03bbcaf70069c9c8439198309d17879"
+  }
+}

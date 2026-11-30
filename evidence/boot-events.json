@@ -1,0 +1,8 @@
+[
+  {"start": 617, "end": 969, "event": "LUKS root opened", "note": "LUKS requested FIDO2 user presence and verification. The journal does not identify which authenticator supplied the credential."},
+  {"start": 1555, "end": 2268, "event": "Biometric service discovered", "note": "After the USB network link came up, the product reached the T2 over scoped IPv6 and discovered BiometricKit."},
+  {"start": 3208, "end": 3208, "event": "Both account keybags open", "note": "After password entry, the product confirmed the normal and special macOS account keybags."},
+  {"start": 3221, "end": 3267, "event": "Standalone verifier exited", "note": "The verifier exited before the desktop match and skipped its Data check."},
+  {"start": 3894, "end": 3947, "event": "Fingerprint match and desktop sign-in", "note": "KaiT2en reported the enrolled finger to fprintd. GDM opened the session about 30 ms after the match."},
+  {"start": 3959, "end": 3959, "event": "Login keyring unlock failed", "note": "The GDM PAM worker reported that it could not unlock the GNOME Login keyring."}
+]

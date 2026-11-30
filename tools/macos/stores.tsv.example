@@ -1,0 +1,4 @@
+# Replace placeholders with the physical GPT partition UUIDs for this Mac.
+catalina	YOUR_PHYSICAL_GPT_PARTITION_UUID
+# Optional second physical store
+# tahoe-target	YOUR_SECOND_PHYSICAL_GPT_PARTITION_UUID

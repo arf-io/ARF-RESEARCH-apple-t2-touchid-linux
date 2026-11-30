@@ -1,0 +1,112 @@
+diff --git a/t2-services/t2-touchid/README.md b/t2-services/t2-touchid/README.md
+index e83dd9b..a150c56 100644
+--- a/t2-services/t2-touchid/README.md
++++ b/t2-services/t2-touchid/README.md
+@@ -60,7 +60,8 @@ identity and gets its own binding.
+ The daemon finds the macOS user whose fingers are enrolled by itself. The SEP
+ answers with an empty inventory for a user id that has none. Set
+ `T2_TOUCHID_UID` in `/etc/kait2en/t2-touchid.conf` only if several macOS users
+-have Touch ID, and then to the **macOS** id (501 and up), not the Linux one.
++have Touch ID, and then to the **macOS** id (501 and up), not the Linux one. With an explicit numeric id, an empty inventory leaves the
++bridge waiting for that account. Only auto mode searches ids 501 through 520.
+ 
+ Nothing else is needed from macOS. The keybag and catacomb path is a separate
+ matter. It releases keys, and a login only needs the SEP's verdict.
+diff --git a/t2-services/t2-touchid/cli/mod.rs b/t2-services/t2-touchid/cli/mod.rs
+index 6ee3e05..1845155 100644
+--- a/t2-services/t2-touchid/cli/mod.rs
++++ b/t2-services/t2-touchid/cli/mod.rs
+@@ -13,7 +13,7 @@ pub struct Config {
+ 
+ pub fn config() -> Result<Config> {
+     let mut socket = String::from("/run/t2-touchid/fprint.sock");
+-    let mut user_id = 501;
++    let mut user_id = 0;
+     let mut flags = 0;
+     let mut bind_user = None;
+     let mut args = std::env::args().skip(1);
+diff --git a/t2-services/t2-touchid/daemon/main.rs b/t2-services/t2-touchid/daemon/main.rs
+index fac553c..f6ebe75 100644
+--- a/t2-services/t2-touchid/daemon/main.rs
++++ b/t2-services/t2-touchid/daemon/main.rs
+@@ -196,38 +196,30 @@ fn main() -> Result<()> {
+     }
+ }
+ 
+-/// Read the enrolled fingers for the configured uid, or search for the uid
+-/// that has some when none was configured or the configured one has none.
++/// Explicit nonzero UIDs are strict; zero is the deliberate legacy auto mode.
++fn identity_query_uids(configured: u32) -> std::ops::RangeInclusive<u32> {
++    if configured == 0 {
++        FIRST_MACOS_UID..=LAST_MACOS_UID
++    } else {
++        configured..=configured
++    }
++}
++
++/// Query only the configured identity, or the bounded explicit-auto candidates.
+ fn find_fingers(session: &mut Session, configured: u32) -> (u32, Vec<Identity>) {
+-    let read = |session: &mut Session, uid: u32| -> Vec<Identity> {
++    for uid in identity_query_uids(configured) {
+         match session.read_identities(uid) {
+-            Ok(found) => found.to_vec(),
++            Ok(found) if !found.is_empty() => {
++                log(&format!("macOS uid {uid} has {} enrolled finger(s)", found.len()));
++                return (uid, found.to_vec());
++            }
++            Ok(_) => {}
+             Err(error) => {
+                 log(&format!("could not read the identity inventory for uid {uid}: {error:#}"));
+-                Vec::new()
+             }
+         }
+-    };
+-    if configured != 0 {
+-        let found = read(session, configured);
+-        if !found.is_empty() {
+-            log(&format!("macOS uid {configured} has {} enrolled finger(s)", found.len()));
+-            return (configured, found);
+-        }
+-        log(&format!("macOS uid {configured} has no enrolled finger, looking for one that has"));
+     }
+-    for uid in FIRST_MACOS_UID..=LAST_MACOS_UID {
+-        let found = read(session, uid);
+-        if !found.is_empty() {
+-            log(&format!("macOS uid {uid} has {} enrolled finger(s), using it", found.len()));
+-            return (uid, found);
+-        }
+-    }
+-    log(
+-        "no macOS user on this Mac has a finger enrolled, or the SEP is \
+-         still locked because no password has unlocked it since the T2 \
+-         last powered on; log into macOS once to fix that",
+-    );
++    log("the configured macOS identity is unavailable or its biometric keybag is locked");
+     (configured, Vec::new())
+ }
+ 
+@@ -412,3 +404,24 @@ fn serve(
+     }
+     Ok(())
+ }
++
++#[cfg(test)]
++mod uid_selection_tests {
++    use super::identity_query_uids;
++
++    #[test]
++    fn explicit_uid_900_never_searches_other_users() {
++        assert_eq!(identity_query_uids(900).collect::<Vec<_>>(), vec![900]);
++    }
++
++    #[test]
++    fn explicit_legacy_uid_is_also_strict() {
++        assert_eq!(identity_query_uids(501).collect::<Vec<_>>(), vec![501]);
++    }
++
++    #[test]
++    fn explicit_auto_keeps_the_bounded_legacy_search() {
++        let candidates = identity_query_uids(0).collect::<Vec<_>>();
++        assert_eq!(candidates, (501..=520).collect::<Vec<_>>());
++    }
++}

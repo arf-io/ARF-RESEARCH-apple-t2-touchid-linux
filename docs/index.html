@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#202637"><title>Field notebook · T2 Research</title><meta name="description" content="Public research notes on Touch ID, keybags and encrypted APFS on an Intel T2 Mac.">
+<link rel="stylesheet" href="assets/site.css"></head>
+<body><a class="skip" href="#main">Skip to content</a><header class="mast"><div class="bar"><a class="brand" href="index.html"><span>T2 Research</span></a>
+<nav aria-label="Primary"><a href="index.html" aria-current="page">Notebook</a><a href="report.html">Technical report</a><a href="../evidence/summary.json">Evidence ↗</a></nav></div></header>
+<div class="layout"><aside class="rail"><nav aria-label="Notebook index"><h2>Notebook index</h2><a href="index.html#boot">Cold-boot sequence</a><a href="index.html#findings">Findings and controls</a><a href="index.html#artifacts">Sources and artifacts</a><h2>Report sections</h2><a href="report.html#what-ran-on-hardware">Hardware observations</a><a href="report.html#gnome-login-keyring">GNOME Login keyring</a><a href="report.html#arch-changes-for-kait2en">KaiT2en Arch port</a><a href="report.html#catalina-apfs-compatibility">APFS compatibility</a><a href="report.html#thunderbolt-target-disk-mode">Target Disk Mode</a><a href="report.html#ssh-certificates-and-platform-passkeys">SSH and passkeys</a><a href="report.html#using-the-release-files">Release files</a></nav><div class="system"><h2>Test system</h2><dl><dt>Model</dt><dd>MacBookPro16,1</dd><dt>Host kernel</dt><dd>Arch Linux 7.3.5</dd><dt>Native control</dt><dd>Catalina 10.15.7<br>build 19H15</dd></dl></div></aside>
+<details class="mobile-index"><summary>Contents and test system</summary><nav aria-label="Notebook index"><h2>Notebook index</h2><a href="index.html#boot">Cold-boot sequence</a><a href="index.html#findings">Findings and controls</a><a href="index.html#artifacts">Sources and artifacts</a><h2>Report sections</h2><a href="report.html#what-ran-on-hardware">Hardware observations</a><a href="report.html#gnome-login-keyring">GNOME Login keyring</a><a href="report.html#arch-changes-for-kait2en">KaiT2en Arch port</a><a href="report.html#catalina-apfs-compatibility">APFS compatibility</a><a href="report.html#thunderbolt-target-disk-mode">Target Disk Mode</a><a href="report.html#ssh-certificates-and-platform-passkeys">SSH and passkeys</a><a href="report.html#using-the-release-files">Release files</a></nav><div class="system"><h2>Test system</h2><dl><dt>Model</dt><dd>MacBookPro16,1</dd><dt>Host kernel</dt><dd>Arch Linux 7.3.5</dd><dt>Native control</dt><dd>Catalina 10.15.7<br>build 19H15</dd></dl></div></details>
+<main id="main" class="notebook"><div class="docline"><span>Field notebook</span><span>30 November 2026</span></div>
+<h1>Touch ID and APFS on Intel T2</h1>
+<p class="abstract">On a cold boot into Arch Linux, the macOS password opened both account keybags. An enrolled finger then opened the GNOME session. Catalina’s encrypted Data catalog remained unreadable.</p>
+<section id="boot" aria-labelledby="boot-title">
+<div class="section-title"><h2 id="boot-title">Cold-boot sequence</h2><a href="report.html#what-ran-on-hardware">Hardware observations ↗</a></div>
+<details class="transcript"><summary>Boot journal transcript</summary>
+<p>Times are measured from kernel start.</p><ol><li><span class="timestamp">6.17–9.69 s</span><div><strong>LUKS root opened</strong><p>LUKS requested FIDO2 user presence and verification. The journal does not identify which authenticator supplied the credential.</p></div></li>
+<li><span class="timestamp">15.55–22.68 s</span><div><strong>Biometric service discovered</strong><p>After the USB network link came up, the product reached the T2 over scoped IPv6 and discovered BiometricKit.</p></div></li>
+<li><span class="timestamp">32.08 s</span><div><strong>Both account keybags open</strong><p>After password entry, the product confirmed the normal and special macOS account keybags.</p></div></li>
+<li><span class="timestamp">32.21–32.67 s</span><div><strong>Standalone verifier exited</strong><p>The verifier exited before the desktop match and skipped its Data check.</p></div></li>
+<li><span class="timestamp">38.94–39.47 s</span><div><strong>Fingerprint match and desktop sign-in</strong><p>KaiT2en reported the enrolled finger to fprintd. GDM opened the session about 30 ms after the match.</p></div></li>
+<li><span class="timestamp">39.59 s</span><div><strong>Login keyring unlock failed</strong><p>The GDM PAM worker reported that it could not unlock the GNOME Login keyring.</p></div></li></ol></details>
+</section>
+<section id="findings" aria-labelledby="findings-title">
+<div class="section-title"><h2 id="findings-title">Findings and controls</h2><a href="../evidence/summary.json">Evidence JSON ↗</a></div>
+<table class="ledger"><thead><tr><th scope="col">Subject</th><th scope="col">Evidence</th><th scope="col">Result</th></tr></thead><tbody>
+<tr><th scope="row"><a href="report.html#what-ran-on-hardware">Touch ID login</a></th><td>Arch · hardware</td><td>fprintd received the match. GDM opened the desktop about 30 ms later.</td></tr>
+<tr><th scope="row"><a href="report.html#gnome-login-keyring">GNOME Login keyring</a></th><td>Arch · journal</td><td>The keyring unlock failed at sign-in. A disposable collection later accepted its enrolled secret.</td></tr>
+<tr><th scope="row"><a href="report.html#catalina-apfs-compatibility">FileVault Data</a></th><td>Hardware + fixture</td><td>The reader stopped at the internal keybag checksum. The software-encrypted fixture opened with its password.</td></tr>
+<tr><th scope="row"><a href="report.html#catalina-apfs-compatibility">APFS reads and writes</a></th><td>EFI · guest</td><td>Catalina’s EFI driver read files written by Linux, including all 8,194 bytes of a truncated file.</td></tr>
+<tr><th scope="row"><a href="report.html#ssh-certificates-and-platform-passkeys">P-256 and SSH</a></th><td>Catalina · hardware</td><td>Touch ID authorized signing and key agreement. An OpenSSH-format signature from the T2 is pending.</td></tr>
+<tr><th scope="row"><a href="report.html#ssh-certificates-and-platform-passkeys">Passkeys and enrollment</a></th><td>Virtual controls</td><td>Registration, signing and repeatable PRF output passed in software. Built-in passkeys and second-account Linux enrollment await hardware tests.</td></tr>
+<tr><th scope="row"><a href="report.html#thunderbolt-target-disk-mode">Target Disk Mode</a></th><td>Driver author · hardware</td><td>On a 10 Gb/s link, 1 MiB reads reached 534 MB/s at queue depth four.</td></tr>
+<tr><th scope="row"><a href="report.html#arch-changes-for-kait2en">KaiT2en on Arch</a></th><td>Arch · regression tests</td><td>The account-selection patch passed all four daemon tests. The font patch fixed the failing Touch Bar renderer test.</td></tr>
+</tbody></table>
+</section>
+<section id="artifacts"><div class="section-title"><h2>Sources and artifacts</h2></div>
+<ul class="sources"><li><a href="report.html">Full technical report</a><span>Methods, controls and limitations</span></li><li><a href="../evidence/summary.json">Machine-readable evidence</a><span>Checksums and test outcomes</span></li><li><a href="https://github.com/arf-io/apfs-fuse">arf-io/apfs-fuse ↗</a><span>Userspace APFS reader</span></li><li><a href="https://github.com/arf-io/target-disk-mode">arf-io/target-disk-mode ↗</a><span>Thunderbolt block driver</span></li></ul>
+</section>
+</main></div>
+<footer class="foot"><span>Intel T2 hardware research</span><a href="https://github.com/arf-io/nocturne-sdk">Nocturne SDK ↗</a></footer></body></html>
