@@ -32,7 +32,7 @@ To verify the checkout, run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256
 | File | Purpose |
 | --- | --- |
 | [evidence/boot-events.json](evidence/boot-events.json) | Six observations from one boot. The start and end fields give hundredths of a second since boot (617 means 6.17 seconds). |
-| [evidence/summary.json](evidence/summary.json) | Selected hardware observations, operator-reported cold-boot provenance, fixture checks, hashes and negative controls. An open account keybag and a readable encrypted Data catalog are recorded separately. |
+| [evidence/summary.json](evidence/summary.json) | Hardware observations, the native Recovery lock states and catalog result, operator-reported FileVault setting, fixture checks, hashes and negative controls. An open account keybag and a readable encrypted Data catalog are recorded separately. |
 
 ## macOS tools
 

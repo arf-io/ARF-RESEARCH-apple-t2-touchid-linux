@@ -64,6 +64,31 @@
   "arch_fingerprint_login": "operator report with matching bridge and desktop session events",
   "encrypted_data_catalog_after_login": "unavailable",
   "local_linux_cold_filevault_unlock_observed": false,
+  "native_recovery_data": {
+    "date_local": "2026-12-01",
+    "environment": "macOS Recovery (operator report)",
+    "filevault_setting": {
+      "value": "off on both installations",
+      "source": "operator report"
+    },
+    "encryption_at_rest": {
+      "value": "encrypted at rest",
+      "source": "operator observation in diskutil"
+    },
+    "volume_check": {
+      "source": "Recovery launcher receipt",
+      "working_catalina": {
+        "locked_before": false,
+        "root_directory_listing": "succeeded"
+      },
+      "second_store": {
+        "locked_before": false,
+        "root_directory_listing": "not tested"
+      }
+    },
+    "unlock_volume_invoked": false,
+    "file_contents_tested": false
+  },
   "gnome_login_collection_control": {
     "gnome_keyring_package": "1:51.1-1",
     "gdm_package": "51.2-1",
